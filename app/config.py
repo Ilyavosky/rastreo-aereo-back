@@ -16,6 +16,9 @@ class Settings(BaseSettings):
     limit_max_generations: int | None = None
     limit_max_grid_cells: int = 40000
 
+    compact_above: int | None = 200000
+    compact_max_pareto: int = 300
+
     default_n_drones: int = 3
     default_n_points: int = 8
     default_population_size: int = 100

@@ -216,6 +216,7 @@ class RunCreate(BaseModel):
     battery_reserve: float | None = Field(default=None, ge=0, lt=1)
     min_separation_m: float | None = Field(default=None, ge=0)
     random_baseline_factor: float | None = Field(default=None, ge=0)
+    compact: bool | None = None
 
 
 class RunSummary(BaseModel):

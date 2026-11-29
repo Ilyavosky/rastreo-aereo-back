@@ -71,6 +71,14 @@ def _require_completed(run: Run) -> None:
         raise HTTPException(status_code=409, detail="La corrida no ha terminado")
 
 
+def _require_detail(run: Run) -> None:
+    if run.params.get("compact"):
+        raise HTTPException(
+            status_code=409,
+            detail="Corrida compacta: no se guardan trayectorias, maniobras ni detalle de cálculo",
+        )
+
+
 @router.post("", response_model=RunSummary, status_code=202)
 def create_run(payload: RunCreate, session: SessionDep, dispatcher: DispatcherDep):
     run = runs_service.create_run(session, payload)
@@ -162,18 +170,14 @@ def get_results(run_id: int, session: SessionDep):
 
 @router.get("/{run_id}/solutions/{solution_id}", response_model=SolutionDetail)
 def get_solution(run_id: int, solution_id: int, session: SessionDep):
-    solution = session.scalar(
-        select(Solution).where(Solution.run_id == run_id, Solution.id == solution_id)
-    )
-    if solution is None:
-        raise HTTPException(status_code=404, detail="Solución no encontrada")
-    return solution
+    return _fetch_solution(session, run_id, solution_id)
 
 
 @router.get("/{run_id}/trajectories", response_model=TrajectoriesRead)
 def get_trajectories(run_id: int, session: SessionDep, profile: ProfileName = "balanced"):
     run = _fetch(session, run_id)
     _require_completed(run)
+    _require_detail(run)
     solution = session.scalar(
         select(Solution)
         .where(Solution.run_id == run_id, Solution.profile == profile)
@@ -197,7 +201,7 @@ def get_trajectories(run_id: int, session: SessionDep, profile: ProfileName = "b
 
 
 def _fetch_solution(session, run_id: int, solution_id: int) -> Solution:
-    _fetch(session, run_id)
+    _require_detail(_fetch(session, run_id))
     solution = session.scalar(
         select(Solution).where(Solution.id == solution_id, Solution.run_id == run_id)
     )

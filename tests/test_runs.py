@@ -115,6 +115,72 @@ def test_configured_limit_is_still_enforced(client, ids, monkeypatch):
     assert client.post("/runs", json=payload(ids, n_drones=5)).status_code == 202
 
 
+def test_compact_mode_is_chosen_by_size_or_forced(client, ids, monkeypatch):
+    from app.main import app
+
+    monkeypatch.setattr(app.state.dispatcher, "submit", lambda run_id: None)
+
+    def compact(**overrides):
+        run_id = client.post("/runs", json=payload(ids, **overrides)).json()["id"]
+        return client.get(f"/runs/{run_id}").json()["params"]["compact"]
+
+    big = dict(n_drones=500, n_points=50, population_size=100)
+    assert compact() is False
+    assert compact(**big) is True
+    assert compact(compact=True) is True
+    assert compact(compact=False, **big) is False
+    monkeypatch.setattr(settings, "compact_above", None)
+    assert compact(**big) is False
+
+
+def test_compact_run_keeps_the_algorithm_output_without_routes(client, ids, monkeypatch):
+    monkeypatch.setattr(settings, "compact_max_pareto", 1)
+    full_id = client.post("/runs", json=payload(ids, compact=False)).json()["id"]
+    run_id = client.post("/runs", json=payload(ids, compact=True)).json()["id"]
+    assert client.get(f"/runs/{run_id}").json()["status"] == "completed"
+
+    results = client.get(f"/runs/{run_id}/results").json()
+    full = client.get(f"/runs/{full_id}/results").json()
+    assert set(results["profiles"]) == {"best_detection", "lowest_consumption", "balanced"}
+    assert 1 <= len(results["pareto"]) <= 4
+    assert results["comparison"] == full["comparison"]
+    for name, profile in results["profiles"].items():
+        assert profile["area_detected_pct"] == full["profiles"][name]["area_detected_pct"]
+    assert len(client.get(f"/runs/{run_id}/generations").json()) == 3
+
+    solution_id = results["profiles"]["balanced"]["id"]
+    detail_urls = [
+        f"/runs/{run_id}/trajectories",
+        f"/runs/{run_id}/solutions/{solution_id}",
+        f"/runs/{run_id}/solutions/{solution_id}/maneuvers",
+        f"/runs/{run_id}/solutions/{solution_id}/calculation",
+    ]
+    for url in detail_urls:
+        response = client.get(url)
+        assert response.status_code == 409
+        assert "compacta" in response.json()["detail"]
+
+
+def test_memory_error_is_explained(client, ids, monkeypatch, session_factory):
+    from app.infrastructure import executor
+    from app.main import app
+
+    def no_memory(session, run):
+        raise MemoryError("Unable to allocate")
+
+    monkeypatch.setattr(app.state.dispatcher, "submit", lambda run_id: None)
+    run_id = client.post("/runs", json=payload(ids, n_drones=1000, population_size=500)).json()[
+        "id"
+    ]
+    monkeypatch.setattr(executor, "_execute", no_memory)
+    run_job(run_id, session_factory)
+
+    detail = client.get(f"/runs/{run_id}").json()
+    assert detail["status"] == "failed"
+    assert detail["error"].startswith("Memoria insuficiente")
+    assert "500 individuos" in detail["error"]
+
+
 def test_cancel_queued_run(client, ids, monkeypatch, session_factory):
     from app.main import app
 

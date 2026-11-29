@@ -6,10 +6,12 @@ from datetime import UTC, datetime
 from functools import partial
 from typing import Protocol
 
+import numpy as np
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.application.runs_service import load_inputs
+from app.config import settings
 from app.domain.baselines import grid_solution, random_front
 from app.domain.profiles import select_profiles
 from app.domain.simulator import Evaluator
@@ -34,6 +36,25 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
+def _human_bytes(amount: float) -> str:
+    for unit in ("B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB", "ZiB"):
+        if amount < 1024:
+            return f"{amount:.1f} {unit}"
+        amount /= 1024
+    return f"{amount:.1f} YiB"
+
+
+def _failure_message(exc: Exception, params: dict) -> str:
+    if isinstance(exc, MemoryError):
+        genes = params["n_drones"] * params["n_points"] * 4 + 2 * params["n_drones"]
+        need = genes * params["population_size"] * 8
+        return (
+            f"Memoria insuficiente: la población necesita cerca de {_human_bytes(need)} "
+            f"({params['population_size']} individuos de {genes} genes de 8 bytes cada uno)"
+        )
+    return f"{type(exc).__name__}: {exc}"[:2000]
+
+
 def run_job(run_id: int, session_factory: Callable[[], Session]) -> None:
     with session_factory() as session:
         run = session.get(Run, run_id)
@@ -48,7 +69,7 @@ def run_job(run_id: int, session_factory: Callable[[], Session]) -> None:
             session.rollback()
             run = session.get(Run, run_id)
             run.status = "failed"
-            run.error = f"{type(exc).__name__}: {exc}"[:2000]
+            run.error = _failure_message(exc, run.params)
             run.finished_at = _now()
             session.commit()
 
@@ -114,24 +135,55 @@ def _solution(run_id: int, profile: str, evaluator: Evaluator, x) -> Solution:
     )
 
 
+def _compact_solution(run_id: int, profile: str, evaluator: Evaluator, x) -> Solution:
+    metrics = evaluator.evaluate(x)
+    return Solution(
+        run_id=run_id,
+        profile=profile,
+        feasible=metrics.feasible,
+        constraint_violation=metrics.constraint_violation,
+        r_de=metrics.r_de,
+        t_mission_min=metrics.t_mission_min,
+        e_total_wh=metrics.e_total_wh,
+        area_explored_pct=metrics.area_explored_pct,
+        area_detected_pct=metrics.area_detected_pct,
+        chromosome=[],
+        route={},
+    )
+
+
+def _front_sample(F: np.ndarray, limit: int, keep: list[int]) -> list[int]:
+    if len(F) <= limit:
+        return list(range(len(F)))
+    order = np.argsort(F[:, 0])
+    spread = order[np.linspace(0, len(F) - 1, limit).astype(int)]
+    return sorted(set(spread.tolist()) | set(keep))
+
+
 def _persist(session: Session, run: Run, evaluator: Evaluator, result) -> None:
+    compact = bool(run.params.get("compact"))
+    build = _compact_solution if compact else _solution
     feasible = result.feasible
     X, F = (result.X[feasible], result.F[feasible]) if feasible.any() else (result.X, result.F)
+    profiles = select_profiles(F) if feasible.any() else {}
 
-    for x in X:
-        session.add(_solution(run.id, "pareto", evaluator, x))
-    if feasible.any():
-        for name, index in select_profiles(F).items():
-            session.add(_solution(run.id, name, evaluator, X[index]))
+    if compact:
+        shown = _front_sample(F, settings.compact_max_pareto, list(profiles.values()))
+    else:
+        shown = range(len(X))
+    for i in shown:
+        session.add(build(run.id, "pareto", evaluator, X[i]))
+    for name, index in profiles.items():
+        session.add(build(run.id, name, evaluator, X[index]))
 
-    session.add(_solution(run.id, "grid", evaluator, grid_solution(evaluator)))
+    session.add(build(run.id, "grid", evaluator, grid_solution(evaluator)))
 
     if evaluator.params.random_baseline_evals > 0:
         random_x, random_f = random_front(
             evaluator, evaluator.params.random_baseline_evals, evaluator.params.seed + 1
         )
         for name, index in select_profiles(random_f).items():
-            session.add(_solution(run.id, f"random_{name}", evaluator, random_x[index]))
+            session.add(build(run.id, f"random_{name}", evaluator, random_x[index]))
     session.commit()
 
 

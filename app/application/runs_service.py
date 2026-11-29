@@ -35,6 +35,11 @@ def _check_limit(name: str, value: int, limit: int | None) -> None:
         raise _fail(f"{name} no puede ser mayor que {limit}")
 
 
+def _is_large(n_drones: int, n_points: int, population: int) -> bool:
+    limit = settings.compact_above
+    return limit is not None and n_drones * n_points * population > limit
+
+
 def resolve_params(payload) -> dict[str, Any]:
     n_drones = _pick(payload.n_drones, settings.default_n_drones)
     n_points = _pick(payload.n_points, settings.default_n_points)
@@ -62,6 +67,7 @@ def resolve_params(payload) -> dict[str, Any]:
         "separation_sampling_s": settings.separation_sampling_s,
         "separation_max_samples": settings.separation_max_samples,
         "random_baseline_evals": int(factor * population * generations),
+        "compact": _pick(payload.compact, _is_large(n_drones, n_points, population)),
     }
 
 
