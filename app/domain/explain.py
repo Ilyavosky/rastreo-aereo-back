@@ -19,6 +19,7 @@ FORMULAS = {
     "g_stop": "(distancia_para_cambiar_velocidad_y_frenar − L_regreso) / L_regreso ≤ 0",
     "g_separation": "(separación_mínima − distancia_mínima_entre_drones) / separación_mínima ≤ 0",
     "r_de": "R_de = Σ(área · visibilidad · detectada) / área_total · 100",
+    "detection_over_explored_pct": "D/E = área_detectada / área_explorada · 100",
     "t_mission_min": "T = máx(t_dron) / 60",
     "e_total_wh": "E_total = Σ E_dron",
 }
@@ -108,6 +109,11 @@ def explain_solution(evaluator: Evaluator, x: np.ndarray) -> dict:
             "e_total_wh": metrics.e_total_wh,
             "area_explored_pct": metrics.area_explored_pct,
             "area_detected_pct": metrics.area_detected_pct,
+            "detection_over_explored_pct": (
+                100.0 * metrics.area_detected_pct / metrics.area_explored_pct
+                if metrics.area_explored_pct > 0.0
+                else 0.0
+            ),
         },
         "feasible": metrics.feasible,
         "constraint_violation": metrics.constraint_violation,

@@ -342,7 +342,7 @@ class Evaluator:
 
     def _separation(self, node_times, node_xy, node_alt) -> float:
         params = self.params
-        if params.n_drones < 2:
+        if params.n_drones < 2 or params.min_separation_m <= 0.0:
             return -1.0
         t_max = max(times[-1] for times in node_times)
         n_samples = int(

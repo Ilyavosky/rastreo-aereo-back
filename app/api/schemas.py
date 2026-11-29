@@ -268,6 +268,13 @@ class SolutionSummary(BaseModel):
     area_explored_pct: float
     area_detected_pct: float
 
+    @computed_field
+    @property
+    def detection_over_explored_pct(self) -> float:
+        if self.area_explored_pct <= 0.0:
+            return 0.0
+        return 100.0 * self.area_detected_pct / self.area_explored_pct
+
 
 class SolutionDetail(SolutionSummary):
     chromosome: list[float]
@@ -315,8 +322,15 @@ class ComparisonRow(BaseModel):
     e_total_wh: float
 
 
+class AdjustmentRead(BaseModel):
+    requested: float
+    applied: float
+
+
 class ResultsRead(BaseModel):
     run_id: int
+    feasible: bool = True
+    adjustments: dict[str, AdjustmentRead] = {}
     profiles: dict[str, SolutionSummary]
     pareto: list[SolutionSummary]
     baselines: dict[str, SolutionSummary]

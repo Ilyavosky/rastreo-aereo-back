@@ -191,9 +191,15 @@ def _front_sample(F: np.ndarray, limit: int, keep: list[int]) -> list[int]:
 def _persist(session: Session, run: Run, evaluator: Evaluator, result) -> None:
     compact = bool(run.params.get("compact"))
     build = _compact_solution if compact else _solution
-    feasible = result.feasible
-    X, F = (result.X[feasible], result.F[feasible]) if feasible.any() else (result.X, result.F)
-    profiles = select_profiles(F) if feasible.any() else {}
+    X, F = result.X, result.F
+    profiles = select_profiles(F)
+    run.params = {
+        **run.params,
+        **result.applied,
+        "adjustments": result.adjustments,
+        "feasible": bool(result.feasible.any()),
+        "n_feasible_final": result.n_feasible,
+    }
 
     if compact:
         shown = _front_sample(F, settings.compact_max_pareto, list(profiles.values()))

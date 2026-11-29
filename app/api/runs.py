@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.api.crud import SessionDep
 from app.api.schemas import (
+    AdjustmentRead,
     ComparisonRow,
     GenerationRead,
     ManeuverRead,
@@ -159,8 +160,14 @@ def get_results(run_id: int, session: SessionDep):
         )
         for name, summary in {**profiles, **baselines}.items()
     ]
+    adjustments = {
+        name: AdjustmentRead(**values)
+        for name, values in (run.params.get("adjustments") or {}).items()
+    }
     return ResultsRead(
         run_id=run_id,
+        feasible=bool(run.params.get("feasible", True)),
+        adjustments=adjustments,
         profiles=profiles,
         pareto=[SolutionSummary.model_validate(s) for s in by_profile.get("pareto", [])],
         baselines=baselines,
