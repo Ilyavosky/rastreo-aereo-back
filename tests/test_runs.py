@@ -92,11 +92,27 @@ def test_validation_errors(client, ids):
     assert client.post("/runs", json=payload(ids, scenario_id=999)).status_code == 404
     assert client.post("/runs", json=payload(ids, person_id=999)).status_code == 404
     assert client.post("/runs", json=payload(ids, drone_ids=[999])).status_code == 422
-    too_many = settings.limit_max_drones + 1
-    assert client.post("/runs", json=payload(ids, n_drones=too_many)).status_code == 422
 
     client.put(f"/drones/{ids['drone']}", json={**DRONE, "active": False})
     assert client.post("/runs", json=payload(ids)).status_code == 422
+
+
+def test_size_parameters_have_no_default_limit(client, ids, monkeypatch):
+    from app.main import app
+
+    monkeypatch.setattr(app.state.dispatcher, "submit", lambda run_id: None)
+    big = payload(
+        ids, n_drones=918239132, n_points=5000, population_size=100000, generations=100000
+    )
+    response = client.post("/runs", json=big)
+    assert response.status_code == 202
+    assert client.get(f"/runs/{response.json()['id']}").json()["params"]["n_drones"] == 918239132
+
+
+def test_configured_limit_is_still_enforced(client, ids, monkeypatch):
+    monkeypatch.setattr(settings, "limit_max_drones", 5)
+    assert client.post("/runs", json=payload(ids, n_drones=6)).status_code == 422
+    assert client.post("/runs", json=payload(ids, n_drones=5)).status_code == 202
 
 
 def test_cancel_queued_run(client, ids, monkeypatch, session_factory):

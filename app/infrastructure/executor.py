@@ -1,7 +1,9 @@
 import multiprocessing
 from collections.abc import Callable
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import Future, ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from datetime import UTC, datetime
+from functools import partial
 from typing import Protocol
 
 from sqlalchemy import select
@@ -17,6 +19,9 @@ from app.infrastructure.db import SessionLocal
 from app.infrastructure.models import Generation, Maneuver, Run, Solution
 
 SEARCH_PROGRESS_SHARE = 0.9
+WORKER_LOST_MESSAGE = (
+    "El proceso de cálculo terminó de forma inesperada, probablemente por falta de memoria"
+)
 
 
 class Dispatcher(Protocol):
@@ -134,17 +139,49 @@ def execute_run(run_id: int) -> None:
     run_job(run_id, SessionLocal)
 
 
+def mark_failed(
+    run_id: int, message: str, session_factory: Callable[[], Session] = SessionLocal
+) -> None:
+    with session_factory() as session:
+        run = session.get(Run, run_id)
+        if run is not None and run.status in ("queued", "running"):
+            run.status = "failed"
+            run.error = message
+            run.finished_at = _now()
+            session.commit()
+
+
 class ProcessDispatcher:
     def __init__(self, workers: int) -> None:
         self._workers = workers
         self._pool: ProcessPoolExecutor | None = None
 
     def submit(self, run_id: int) -> None:
-        if self._pool is None:
-            self._pool = ProcessPoolExecutor(
-                max_workers=self._workers, mp_context=multiprocessing.get_context("spawn")
-            )
-        self._pool.submit(execute_run, run_id)
+        for _ in range(2):
+            if self._pool is None:
+                self._pool = ProcessPoolExecutor(
+                    max_workers=self._workers, mp_context=multiprocessing.get_context("spawn")
+                )
+            pool = self._pool
+            try:
+                future = pool.submit(execute_run, run_id)
+            except BrokenProcessPool:
+                self._discard(pool)
+                continue
+            future.add_done_callback(partial(self._on_done, pool, run_id))
+            return
+        mark_failed(run_id, WORKER_LOST_MESSAGE)
+
+    def _discard(self, pool: ProcessPoolExecutor) -> None:
+        if self._pool is pool:
+            self._pool = None
+
+    def _on_done(self, pool: ProcessPoolExecutor, run_id: int, future: Future) -> None:
+        if future.cancelled() or future.exception() is None:
+            return
+        if isinstance(future.exception(), BrokenProcessPool):
+            self._discard(pool)
+        mark_failed(run_id, WORKER_LOST_MESSAGE)
 
     def shutdown(self) -> None:
         if self._pool is not None:
