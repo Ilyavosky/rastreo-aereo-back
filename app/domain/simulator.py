@@ -1,7 +1,9 @@
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import numpy as np
+from scipy.spatial import cKDTree
 
 from app.domain.capacity import displacement_range_m
 from app.domain.chromosome import Layout
@@ -143,6 +145,37 @@ class Metrics:
         return self.constraint_violation <= 0.0
 
 
+INTERRUPT_EVERY = 4
+
+
+PAIRWISE_MAX_DRONES = 32
+
+
+def _closest_pairwise(positions: np.ndarray, away: np.ndarray) -> float:
+    closest = np.inf
+    for i in range(len(positions)):
+        for j in range(i + 1, len(positions)):
+            valid = away[i] & away[j]
+            if valid.any():
+                gap = np.linalg.norm(positions[i] - positions[j], axis=1)[valid].min()
+                closest = min(closest, float(gap))
+    return closest
+
+
+def _closest_by_tree(positions: np.ndarray, away: np.ndarray) -> float:
+    closest = np.inf
+    for k in range(positions.shape[1]):
+        points = positions[away[:, k], k, :]
+        if len(points) >= 2:
+            nearest, _ = cKDTree(points).query(points, k=2)
+            closest = min(closest, float(nearest[:, 1].min()))
+    return closest
+
+
+class Interrupted(Exception):
+    pass
+
+
 class Evaluator:
     def __init__(
         self,
@@ -164,6 +197,7 @@ class Evaluator:
             for c in cameras
         ]
         self.n_constr = 3 * params.n_drones + 1
+        self.interrupt: Callable[[], bool] | None = None
 
     def evaluate(self, x: np.ndarray, record: bool = False) -> Metrics:
         terrain, params = self.terrain, self.params
@@ -323,13 +357,12 @@ class Evaluator:
             pz = np.interp(grid, times, alt)
             positions.append(np.stack([px, py, pz], axis=1))
             away.append(np.hypot(px - base[0], py - base[1]) > params.base_clearance_m)
-        closest = np.inf
-        for i in range(params.n_drones):
-            for j in range(i + 1, params.n_drones):
-                valid = away[i] & away[j]
-                if valid.any():
-                    gap = np.linalg.norm(positions[i] - positions[j], axis=1)[valid].min()
-                    closest = min(closest, float(gap))
+        positions = np.stack(positions)
+        away = np.stack(away)
+        if params.n_drones <= PAIRWISE_MAX_DRONES:
+            closest = _closest_pairwise(positions, away)
+        else:
+            closest = _closest_by_tree(positions, away)
         if not np.isfinite(closest):
             return -1.0
         return (params.min_separation_m - closest) / params.min_separation_m
@@ -338,6 +371,8 @@ class Evaluator:
         F = np.empty((len(X), 3))
         G = np.empty((len(X), self.n_constr))
         for i, row in enumerate(X):
+            if self.interrupt is not None and i % INTERRUPT_EVERY == 0 and self.interrupt():
+                raise Interrupted
             metrics = self.evaluate(row)
             F[i], G[i] = metrics.f, metrics.g
         return F, G

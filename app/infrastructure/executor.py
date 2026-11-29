@@ -1,4 +1,5 @@
 import multiprocessing
+import time
 from collections.abc import Callable
 from concurrent.futures import Future, ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
@@ -14,7 +15,7 @@ from app.application.runs_service import load_inputs
 from app.config import settings
 from app.domain.baselines import grid_solution, random_front
 from app.domain.profiles import select_profiles
-from app.domain.simulator import Evaluator
+from app.domain.simulator import Evaluator, Interrupted
 from app.domain.solution import describe_solution
 from app.domain.solve import GenerationStats, optimize
 from app.infrastructure.db import SessionLocal
@@ -99,17 +100,44 @@ def _execute(session: Session, run: Run) -> None:
         run.progress = SEARCH_PROGRESS_SHARE * stats.gen / params.generations
         session.commit()
 
-    def should_stop() -> bool:
-        return bool(session.scalar(select(Run.cancel_requested).where(Run.id == run.id)))
+    started = time.monotonic()
+    last_poll = started
+    reason: str | None = None
 
-    result = optimize(evaluator, on_generation, should_stop)
+    def should_stop() -> bool:
+        nonlocal last_poll, reason
+        now = time.monotonic()
+        limit = settings.run_timeout_s
+        if limit is not None and now - started > limit:
+            reason = "timeout"
+            return True
+        if now - last_poll < settings.cancel_poll_s:
+            return False
+        last_poll = now
+        if session.scalar(select(Run.cancel_requested).where(Run.id == run.id)):
+            reason = "cancel"
+            return True
+        return False
+
+    evaluator.interrupt = should_stop
+    try:
+        result = optimize(evaluator, on_generation, should_stop)
+        if result is not None:
+            _persist(session, run, evaluator, result)
+    except Interrupted:
+        result = None
     if result is None:
-        run.status = "cancelled"
+        session.rollback()
+        run = session.get(Run, run.id)
+        if reason == "timeout":
+            run.status = "failed"
+            run.error = f"Se superó el tiempo máximo de la corrida ({settings.run_timeout_s:g} s)"
+        else:
+            run.status = "cancelled"
         run.finished_at = _now()
         session.commit()
         return
 
-    _persist(session, run, evaluator, result)
     run.status = "completed"
     run.progress = 1.0
     run.finished_at = _now()

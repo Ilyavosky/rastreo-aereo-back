@@ -6,12 +6,12 @@ import numpy as np
 from pymoo.algorithms.moo.nsga2 import NSGA2
 from pymoo.indicators.hv import HV
 from pymoo.operators.crossover.sbx import SBX
-from pymoo.operators.mutation.gauss import GaussianMutation
 from pymoo.operators.sampling.rnd import FloatRandomSampling
 from pymoo.termination import get_termination
 
+from app.domain.mutation import SeededGaussianMutation
 from app.domain.problem import RouteProblem, RouteRepair
-from app.domain.simulator import Evaluator
+from app.domain.simulator import Evaluator, Interrupted
 
 HYPERVOLUME_REFERENCE = 1.1
 
@@ -69,7 +69,7 @@ def optimize(
         pop_size=params.population_size,
         sampling=FloatRandomSampling(),
         crossover=SBX(prob=params.crossover_prob, eta=params.crossover_eta),
-        mutation=GaussianMutation(sigma=params.mutation_sigma),
+        mutation=SeededGaussianMutation(sigma=params.mutation_sigma),
         repair=RouteRepair(evaluator),
         eliminate_duplicates=True,
     )
@@ -82,7 +82,10 @@ def optimize(
     tracker = HypervolumeTracker()
     started = time.perf_counter()
     while algorithm.has_next():
-        algorithm.next()
+        try:
+            algorithm.next()
+        except Interrupted:
+            return None
         if on_generation is not None:
             on_generation(_stats(algorithm, tracker, time.perf_counter() - started))
         if should_stop is not None and should_stop():

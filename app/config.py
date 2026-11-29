@@ -16,6 +16,9 @@ class Settings(BaseSettings):
     limit_max_generations: int | None = None
     limit_max_grid_cells: int = 40000
 
+    run_timeout_s: float | None = None
+    cancel_poll_s: float = 1.0
+
     compact_above: int | None = 200000
     compact_max_pareto: int = 300
 

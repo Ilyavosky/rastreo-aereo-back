@@ -194,10 +194,13 @@ def test_cancel_queued_run(client, ids, monkeypatch, session_factory):
     assert client.get(f"/runs/{run_id}/generations").json() == []
 
 
-def test_cancel_running_run_stops_after_a_generation(client, ids, monkeypatch, session_factory):
+def test_cancel_running_run_stops_inside_the_first_generation(
+    client, ids, monkeypatch, session_factory
+):
     from app.main import app
 
     monkeypatch.setattr(app.state.dispatcher, "submit", lambda run_id: None)
+    monkeypatch.setattr(settings, "cancel_poll_s", 0.0)
     run_id = client.post("/runs", json=payload(ids, generations=50)).json()["id"]
     with session_factory() as session:
         session.get(Run, run_id).cancel_requested = True
@@ -205,8 +208,46 @@ def test_cancel_running_run_stops_after_a_generation(client, ids, monkeypatch, s
     run_job(run_id, session_factory)
 
     assert client.get(f"/runs/{run_id}").json()["status"] == "cancelled"
-    assert len(client.get(f"/runs/{run_id}/generations").json()) == 1
+    assert client.get(f"/runs/{run_id}/generations").json() == []
     assert client.get(f"/runs/{run_id}/results").status_code == 409
+
+
+def test_cancel_is_noticed_between_individuals(client, ids, monkeypatch, session_factory):
+    from app.domain.simulator import Evaluator
+    from app.main import app
+
+    monkeypatch.setattr(app.state.dispatcher, "submit", lambda run_id: None)
+    monkeypatch.setattr(settings, "cancel_poll_s", 0.0)
+    run_id = client.post("/runs", json=payload(ids, population_size=60, generations=5)).json()["id"]
+    original = Evaluator.evaluate
+    calls = []
+
+    def slow_and_cancel(self, x, record=False):
+        calls.append(1)
+        if len(calls) == 3:
+            with session_factory() as session:
+                session.get(Run, run_id).cancel_requested = True
+                session.commit()
+        return original(self, x, record)
+
+    monkeypatch.setattr(Evaluator, "evaluate", slow_and_cancel)
+    run_job(run_id, session_factory)
+
+    assert client.get(f"/runs/{run_id}").json()["status"] == "cancelled"
+    assert len(calls) < 20
+
+
+def test_run_timeout_fails_the_run_with_a_clear_message(client, ids, monkeypatch, session_factory):
+    from app.main import app
+
+    monkeypatch.setattr(app.state.dispatcher, "submit", lambda run_id: None)
+    monkeypatch.setattr(settings, "run_timeout_s", 1e-9)
+    run_id = client.post("/runs", json=payload(ids, generations=5)).json()["id"]
+    run_job(run_id, session_factory)
+
+    detail = client.get(f"/runs/{run_id}").json()
+    assert detail["status"] == "failed"
+    assert detail["error"].startswith("Se superó el tiempo máximo")
 
 
 def test_failed_run_records_error(client, ids, monkeypatch, session_factory):
