@@ -303,6 +303,7 @@ class Evaluator:
         duration = flight.duration
         starts = np.concatenate([[0.0], np.cumsum(duration)])
         spent = np.cumsum(leg_j) / JOULES_PER_WH
+        z = self.terrain.ground(xy) + h
         rows = []
         for i in range(n_legs):
             kind = "outbound" if i == 0 else ("return" if i == n_legs - 1 else "search")
@@ -318,6 +319,8 @@ class Evaluator:
                     "x1": float(xy[i + 1, 0]),
                     "y1": float(xy[i + 1, 1]),
                     "h1": float(h[i + 1]),
+                    "z0": float(z[i]),
+                    "z1": float(z[i + 1]),
                     "distance_m": float(length[i]),
                     "altitude_change_m": float(h[i + 1] - h[i]),
                     "speed_start_ms": float(flight.v_start[i]),

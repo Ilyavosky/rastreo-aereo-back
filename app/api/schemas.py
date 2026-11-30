@@ -294,6 +294,8 @@ class ManeuverRead(BaseModel):
     x1: float
     y1: float
     h1: float
+    z0: float | None = None
+    z1: float | None = None
     distance_m: float
     altitude_change_m: float
     speed_start_ms: float

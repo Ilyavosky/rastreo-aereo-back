@@ -296,6 +296,8 @@ def test_maneuvers_are_recorded_for_every_solution(client, ids):
     assert first[0]["speed_start_ms"] == 0.0
     assert first[-1]["speed_end_ms"] == 0.0
     assert all(m["speed_cruise_ms"] >= 0 for m in maneuvers)
+    assert all(m["z0"] >= m["h0"] - 1e-9 and m["z1"] >= m["h1"] - 1e-9 for m in maneuvers)
+    assert all(a["z1"] == b["z0"] for a, b in zip(first, first[1:], strict=False))
 
     only_second = client.get(
         f"/runs/{run_id}/solutions/{solution_id}/maneuvers", params={"drone_index": 1}

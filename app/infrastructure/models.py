@@ -174,6 +174,8 @@ class Maneuver(Base):
     x1: Mapped[float]
     y1: Mapped[float]
     h1: Mapped[float]
+    z0: Mapped[float | None] = mapped_column(Float, nullable=True)
+    z1: Mapped[float | None] = mapped_column(Float, nullable=True)
     distance_m: Mapped[float]
     altitude_change_m: Mapped[float]
     speed_start_ms: Mapped[float]
