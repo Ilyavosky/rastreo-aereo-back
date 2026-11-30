@@ -72,8 +72,13 @@ def _floor2(value: float) -> float:
 
 def relaxed_params(G: np.ndarray, params: SolverParams) -> SolverParams:
     n = params.n_drones
-    g_battery, g_camera, g_stop, g_sep = G[:, :n], G[:, n : 2 * n], G[:, 2 * n : 3 * n], G[:, 3 * n]
-    fixed = (np.maximum(g_camera, 0.0).sum(axis=1) + np.maximum(g_stop, 0.0).sum(axis=1)) > 0.0
+    g_battery, g_camera, g_stop = G[:, :n], G[:, n : 2 * n], G[:, 2 * n : 3 * n]
+    g_zone, g_sep = G[:, 3 * n : 4 * n], G[:, 4 * n]
+    fixed = (
+        np.maximum(g_camera, 0.0).sum(axis=1)
+        + np.maximum(g_stop, 0.0).sum(axis=1)
+        + np.maximum(g_zone, 0.0).sum(axis=1)
+    ) > 0.0
     load = (1.0 + g_battery.max(axis=1)) * (1.0 - params.battery_reserve)
     usable = ~fixed & (load <= 1.0)
     if not usable.any():

@@ -7,11 +7,18 @@ from scipy.spatial import cKDTree
 
 from app.domain.capacity import displacement_range_m
 from app.domain.chromosome import Layout
-from app.domain.geometry import closest_on_segments, half_fov_tan, max_detection_height
+from app.domain.detour import expand_route
+from app.domain.geometry import (
+    closest_on_segments,
+    half_fov_tan,
+    length_inside_rects,
+    max_detection_height,
+)
 from app.domain.terrain import Terrain
 from app.domain.types import CameraSpec, DroneSpec, PersonSpec, SolverParams
 
 JOULES_PER_WH = 3600.0
+ZONE_TOLERANCE_M = 1e-6
 
 
 @dataclass
@@ -33,6 +40,8 @@ class DroneReport:
     g_battery: float = 0.0
     g_camera: float = 0.0
     g_stop: float = 0.0
+    g_zone: float = -1.0
+    length_in_zones_m: float = 0.0
     legs: list[dict] = field(default_factory=list)
 
 
@@ -196,8 +205,15 @@ class Evaluator:
             max_detection_height(person.res_max(c.modality), c.fov_deg, c.n_px_width)
             for c in cameras
         ]
-        self.n_constr = 3 * params.n_drones + 1
+        self.n_constr = 4 * params.n_drones + 1
         self.interrupt: Callable[[], bool] | None = None
+
+    def route_nodes(self, points: np.ndarray, speeds: np.ndarray):
+        terrain = self.terrain
+        xy = np.vstack([terrain.base, points[:, :2], terrain.base])
+        h = np.concatenate([[0.0], points[:, 2], [0.0]])
+        v_cmd = np.concatenate([speeds, speeds[-1:]])
+        return expand_route(xy, h, v_cmd, terrain.forbidden, terrain.width_m, terrain.height_m)
 
     def evaluate(self, x: np.ndarray, record: bool = False) -> Metrics:
         terrain, params = self.terrain, self.params
@@ -208,17 +224,15 @@ class Evaluator:
         detected_all = np.zeros(len(terrain.cell_xy), dtype=bool)
         reports: list[DroneReport] = []
         node_times, node_xy, node_alt = [], [], []
-        g_battery, g_camera, g_stop = [], [], []
+        g_battery, g_camera, g_stop, g_zone = [], [], [], []
 
         for d in range(params.n_drones):
             drone = self.drones[td[d]]
             camera = self.cameras[tc[d]]
-            xy = np.vstack([terrain.base, P[d, :, :2], terrain.base])
-            h = np.concatenate([[0.0], P[d, :, 2], [0.0]])
+            xy, h, v_cmd = self.route_nodes(P[d], V[d])
             alt = terrain.ground(xy) + h
 
             length = np.linalg.norm(np.diff(xy, axis=0), axis=1)
-            v_cmd = np.concatenate([V[d], V[d, -1:]])
             d_alt = np.abs(np.diff(alt))
             flight = simulate_flight(drone, length, d_alt, v_cmd)
             t_leg = flight.duration
@@ -230,6 +244,11 @@ class Evaluator:
             leg_j = base_j + drag_j + climb_j + flight.e_accel_j
             energy_wh = float(leg_j.sum()) / JOULES_PER_WH
             camera_wh = camera.power_w * time_s / JOULES_PER_WH
+
+            in_zones = float(length_inside_rects(xy[:-1], xy[1:], terrain.forbidden).sum())
+            g_forbidden = (
+                in_zones / max(float(length.sum()), 1.0) if in_zones > ZONE_TOLERANCE_M else -1.0
+            )
 
             t, dist = closest_on_segments(terrain.cell_xy, xy[:-1], xy[1:])
             ht = h[:-1, None] + t * np.diff(h)[:, None]
@@ -263,6 +282,8 @@ class Evaluator:
                 g_battery=g_bat,
                 g_camera=g_cam,
                 g_stop=flight.g_stop,
+                g_zone=g_forbidden,
+                length_in_zones_m=in_zones,
             )
             if record:
                 report.legs = self._legs(
@@ -280,6 +301,7 @@ class Evaluator:
             g_battery.append(g_bat)
             g_camera.append(g_cam)
             g_stop.append(flight.g_stop)
+            g_zone.append(g_forbidden)
             node_times.append(np.concatenate([[0.0], np.cumsum(t_leg)]))
             node_xy.append(xy)
             node_alt.append(alt)
@@ -293,7 +315,7 @@ class Evaluator:
             e_total_wh=sum(r.energy_wh for r in reports),
             area_explored_pct=float((area * explored_all).sum() / total * 100.0),
             area_detected_pct=float((area * detected_all).sum() / total * 100.0),
-            g=np.array(g_battery + g_camera + g_stop + [g_sep]),
+            g=np.array(g_battery + g_camera + g_stop + g_zone + [g_sep]),
             drones=reports,
         )
 

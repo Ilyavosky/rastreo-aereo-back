@@ -321,7 +321,7 @@ def test_calculation_breakdown_explains_the_numbers(client, ids):
     assert parts == pytest.approx(energy["total_wh"])
     assert drone["optics"]["fov_deg"] > 0
     assert drone["optics"]["h_detect_max_m"] > 0
-    assert set(drone["constraints"]) == {"battery", "camera", "stop"}
+    assert set(drone["constraints"]) == {"battery", "camera", "stop", "forbidden"}
     assert body["objectives"]["r_de"] >= 0
     assert client.get(f"/runs/{run_id}/solutions/9999/calculation").status_code == 404
 

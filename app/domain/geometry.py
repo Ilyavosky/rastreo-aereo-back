@@ -29,3 +29,28 @@ def closest_on_segments(points: np.ndarray, a: np.ndarray, b: np.ndarray):
     closest = a[:, None, :] + t[:, :, None] * ab[:, None, :]
     dist = np.linalg.norm(points[None, :, :] - closest, axis=2)
     return t, dist
+
+
+def length_inside_rects(a: np.ndarray, b: np.ndarray, rects) -> np.ndarray:
+    inside = np.zeros(len(a))
+    ab = b - a
+    length = np.linalg.norm(ab, axis=1)
+    for rect in rects:
+        t0 = np.zeros(len(a))
+        t1 = np.ones(len(a))
+        possible = np.ones(len(a), dtype=bool)
+        bounds = (
+            (-ab[:, 0], a[:, 0] - rect.x0),
+            (ab[:, 0], rect.x1 - a[:, 0]),
+            (-ab[:, 1], a[:, 1] - rect.y0),
+            (ab[:, 1], rect.y1 - a[:, 1]),
+        )
+        for p, q in bounds:
+            parallel = np.abs(p) < 1e-12
+            possible &= ~(parallel & (q <= 1e-9))
+            safe = np.where(parallel, 1.0, p)
+            r = q / safe
+            t0 = np.where(~parallel & (p < 0), np.maximum(t0, r), t0)
+            t1 = np.where(~parallel & (p > 0), np.minimum(t1, r), t1)
+        inside += np.where(possible, np.maximum(t1 - t0, 0.0), 0.0) * length
+    return inside

@@ -17,6 +17,7 @@ FORMULAS = {
     "g_battery": "E_total / (batería · (1 − reserva)) − 1 ≤ 0",
     "g_camera": "E_cámara / batería_cámara − 1 ≤ 0",
     "g_stop": "(distancia_para_cambiar_velocidad_y_frenar − L_regreso) / L_regreso ≤ 0",
+    "g_forbidden": "longitud_dentro_de_zonas_prohibidas / longitud_total ≤ 0",
     "g_separation": "(separación_mínima − distancia_mínima_entre_drones) / separación_mínima ≤ 0",
     "r_de": "R_de = Σ(área · visibilidad · detectada) / área_total · 100",
     "detection_over_explored_pct": "D/E = área_detectada / área_explorada · 100",
@@ -95,10 +96,11 @@ def explain_solution(evaluator: Evaluator, x: np.ndarray) -> dict:
                     "battery": _constraint(report.g_battery, FORMULAS["g_battery"]),
                     "camera": _constraint(report.g_camera, FORMULAS["g_camera"]),
                     "stop": _constraint(report.g_stop, FORMULAS["g_stop"]),
+                    "forbidden": _constraint(report.g_zone, FORMULAS["g_forbidden"]),
                 },
             }
         )
-    separation = float(metrics.g[3 * n])
+    separation = float(metrics.g[4 * n])
     return {
         "formulas": FORMULAS,
         "drones": drones,
