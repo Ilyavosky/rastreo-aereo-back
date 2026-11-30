@@ -9,6 +9,7 @@ from pymoo.operators.crossover.sbx import SBX
 from pymoo.termination import get_termination
 from pymoo.util.nds.non_dominated_sorting import NonDominatedSorting
 
+from app.domain.duplicates import HashDuplicateElimination
 from app.domain.mutation import SeededGaussianMutation
 from app.domain.problem import RouteProblem, RouteRepair
 from app.domain.seeding import seeded_population
@@ -152,7 +153,7 @@ def optimize(
             crossover=SBX(prob=params.crossover_prob, eta=params.crossover_eta),
             mutation=SeededGaussianMutation(sigma=params.mutation_sigma),
             repair=RouteRepair(evaluator),
-            eliminate_duplicates=True,
+            eliminate_duplicates=HashDuplicateElimination(),
         )
         algorithm.setup(
             problem,
